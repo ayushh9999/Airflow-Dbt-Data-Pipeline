@@ -1,0 +1,39 @@
+# ============================================================================
+# DBT PROFILES - DATABASE CONNECTION CONFIGURATION
+# This file tells dbt how to connect to your data warehouse
+# ============================================================================
+
+custom_postgres:                        # Profile name (must match dbt_project.yml)
+  target: dev                           # Default target to use (can override with --target flag)
+  
+  outputs:
+    # ========================================================================
+    # DEV TARGET (For Docker/Production)
+    # Used when running dbt inside Docker containers or in production
+    # ========================================================================
+    dev:
+      type: postgres                    # Database type (postgres, snowflake, bigquery, etc.)
+      host: destination_postgres        # Use Docker service name (NOT localhost)
+      user: postgres                    # Database username
+      password: secret                  # Database password
+      port: 5432                        # INTERNAL Docker port (containers talk on 5432)
+      dbname: destination_db            # Database name
+      schema: analytics                 # Default schema for transformed data
+      threads: 4                        # Number of parallel threads for dbt operations
+      keepalives_idle: 0                # Keep connection alive (prevents timeout)
+    
+    # ========================================================================
+    # LOCAL TARGET (For Development)
+    # Used when running dbt from your local machine (outside Docker)
+    # To use: dbt run --target local
+    # ========================================================================
+    local:
+      type: postgres                    # Database type
+      host: localhost                   # Use localhost (your machine)
+      user: postgres                    # Database username
+      password: secret                  # Database password
+      port: 5434                        # EXTERNAL port (mapped in docker-compose)
+      dbname: destination_db            # Database name
+      schema: analytics                 # Default schema for transformed data
+      threads: 4                        # Number of parallel threads
+      keepalives_idle: 0                # Keep connection alive

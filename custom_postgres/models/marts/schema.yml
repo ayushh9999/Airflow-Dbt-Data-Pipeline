@@ -1,0 +1,49 @@
+version: 2
+
+models:
+  - name: film_analytics
+    description: Comprehensive film analytics with enriched metrics for business intelligence
+    columns:
+      - name: film_id
+        description: Unique identifier for each film
+        tests:
+          - unique
+          - not_null
+      - name: title
+        description: Film title
+      - name: genres
+        description: Comma-separated list of genres
+      - name: quality_tier
+        description: Film quality classification based on user ratings
+      - name: price_tier
+        description: Pricing category (Premium, Standard, Budget)
+      - name: actor_count
+        description: Number of actors in the film
+        
+  - name: category_performance
+    description: Performance metrics aggregated by film category/genre
+    columns:
+      - name: category_name
+        description: Genre or category name
+        tests:
+          - unique
+          - not_null
+      - name: total_films
+        description: Total number of films in this category
+      - name: avg_rating
+        description: Average user rating for films in this category
+      - name: excellent_films
+        description: Count of films with rating >= 4.5
+        
+  - name: user_demographics
+    description: User demographic analysis and segmentation
+    columns:
+      - name: user_id
+        description: Unique user identifier
+        tests:
+          - unique
+          - not_null
+      - name: age_group
+        description: Age range classification
+      - name: demographic_segment
+        description: Broad demographic segment

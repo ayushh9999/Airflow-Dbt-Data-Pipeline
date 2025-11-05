@@ -1,0 +1,61 @@
+# ============================================================================
+# DBT PROJECT CONFIGURATION
+# This file defines how dbt builds your data transformation project
+# ============================================================================
+
+# PROJECT IDENTITY
+# Name of your dbt project (use lowercase and underscores only)
+name: 'custom_postgres'
+version: '1.0.0'               # Project version for tracking changes
+
+# PROFILE CONFIGURATION
+# Points to the profiles.yml file which contains database connection details
+# dbt will look for a profile with this name in profiles.yml
+profile: 'custom_postgres'
+
+# ============================================================================
+# DIRECTORY STRUCTURE
+# Tell dbt where to find different types of files in your project
+# ============================================================================
+model-paths: ["models"]         # SQL files that define transformations
+analysis-paths: ["analyses"]    # Ad-hoc analytical queries (not built as tables)
+test-paths: ["tests"]           # Custom data tests
+seed-paths: ["seeds"]           # CSV files to load as tables
+macro-paths: ["macros"]         # Reusable SQL functions and macros
+snapshot-paths: ["snapshots"]   # Slowly changing dimension (SCD) tracking
+
+# CLEANUP CONFIGURATION
+# Directories that 'dbt clean' command will remove
+clean-targets:
+  - "target"                    # Compiled SQL and run artifacts
+  - "dbt_packages"              # Downloaded dbt packages
+
+
+# ============================================================================
+# MODEL CONFIGURATION
+# Define how different layers of models should be built and where they go
+# ============================================================================
+# Full documentation: https://docs.getdbt.com/docs/configuring-models
+
+models:
+  custom_postgres:                      # Must match project name above
+    
+    # STAGING LAYER
+    # Clean, standardized views of raw data
+    # Materialized as VIEWS because:
+    #   - Always show current data (no stale data)
+    #   - Minimal storage (just a SQL query definition)
+    #   - Fast to rebuild
+    staging:
+      +materialized: view               # Create as database views
+      +schema: staging                  # Put in 'staging' schema
+    
+    # MARTS LAYER  
+    # Business logic and analytics-ready datasets
+    # Materialized as TABLES because:
+    #   - Better query performance (pre-computed)
+    #   - Used frequently by analysts and BI tools
+    #   - Acceptable for data to be slightly stale
+    marts:
+      +materialized: table              # Create as physical tables
+      +schema: analytics                # Put in 'analytics' schema

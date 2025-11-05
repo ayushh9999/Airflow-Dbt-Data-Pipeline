@@ -1,41 +1,182 @@
-version: '3'
-
 services:
+  # ============================================================================
+  # SOURCE DATABASE
+  # This is the original database containing raw data that needs to be migrated
+  # ============================================================================
   source_postgres:
-    image: postgres:15
+    image: postgres:15                    # Use PostgreSQL version 15
+    container_name: source_postgres       # Name the container for easy reference
     ports:
-      - '5433:5432'
+      - '5433:5432'                       # Map host port 5433 to container port 5432
     networks:
-      - elt_network
+      - elt_network                       # Connect to custom network for inter-container communication
     environment:
-      POSTGRES_DB: source_db
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: secret
+      POSTGRES_DB: source_db              # Create database named 'source_db'
+      POSTGRES_USER: postgres             # Set username
+      POSTGRES_PASSWORD: secret           # Set password
     volumes:
+      # Mount init.sql to automatically create tables and insert sample data on first run
       - ./source_db_init/init.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      # Check if PostgreSQL is ready to accept connections
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s                       # Check every 10 seconds
+      timeout: 5s                         # Wait 5 seconds for response
+      retries: 5                          # Retry 5 times before marking as unhealthy
 
+  # ============================================================================
+  # DESTINATION DATABASE (Data Warehouse)
+  # This is where data gets loaded (L in ELT) and then transformed (T in ELT)
+  # ============================================================================
   destination_postgres:
-    image: postgres:15
+    image: postgres:15                    # Use PostgreSQL version 15
+    container_name: destination_postgres  # Name the container
     ports:
-      - '5434:5432'
+      - '5434:5432'                       # Different port to avoid conflicts with source
     networks:
-      - elt_network
+      - elt_network                       # Same network to communicate with other services
     environment:
-      POSTGRES_DB: destination_db
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: secret
+      POSTGRES_DB: destination_db         # Create database named 'destination_db'
+      POSTGRES_USER: postgres             # Set username
+      POSTGRES_PASSWORD: secret           # Set password
+    healthcheck:
+      # Check if PostgreSQL is ready to accept connections
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s                       # Check every 10 seconds
+      timeout: 5s                         # Wait 5 seconds for response
+      retries: 5                          # Retry 5 times before marking as unhealthy
 
-  elt_script:
-    build:
-      context: ./elt_script # Directory containing the Dockerfile and elt_script.py
-      dockerfile: Dockerfile # Name of the Dockerfile, if it's something other than "Dockerfile", specify here
-    command: ['python', 'elt_script.py']
+  # ============================================================================
+  # AIRFLOW METADATA DATABASE
+  # Stores Airflow's internal data: DAG runs, task history, user info, etc.
+  # This is NOT for your business data - only for Airflow's operation
+  # ============================================================================
+  airflow_postgres:
+    image: postgres:15                    # Use PostgreSQL version 15
+    container_name: airflow_postgres      # Name the container
+    environment:
+      POSTGRES_DB: airflow                # Database for Airflow metadata
+      POSTGRES_USER: airflow              # Username for Airflow
+      POSTGRES_PASSWORD: airflow          # Password for Airflow
+    ports:
+      - "5435:5432"                       # Third database, third port
     networks:
-      - elt_network
-    depends_on:
-      - source_postgres
-      - destination_postgres
+      - elt_network                       # Connect to network
+    healthcheck:
+      # Check if PostgreSQL is ready
+      test: ["CMD-SHELL", "pg_isready -U airflow"]
+      interval: 10s                       # Check every 10 seconds
+      timeout: 5s                         # Wait 5 seconds
+      retries: 5                          # Retry 5 times
 
+  # ============================================================================
+  # AIRFLOW WEBSERVER (UI)
+  # Provides the web interface to manage, monitor, and trigger DAGs
+  # Access at: http://localhost:8080
+  # ============================================================================
+  airflow_webserver:
+    image: apache/airflow:2.10.3-python3.11  # Airflow with Python 3.11
+    container_name: airflow_webserver        # Name the container
+    depends_on:
+      airflow_postgres:
+        condition: service_healthy           # Wait for Airflow DB to be ready
+    environment:
+      # How Airflow runs tasks - LocalExecutor runs tasks in separate processes
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      # Connection string to Airflow's metadata database
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@airflow_postgres/airflow
+      # Encryption key for sensitive data (empty for dev, set in production)
+      AIRFLOW__CORE__FERNET_KEY: ''
+      # DAGs start paused by default (won't run until you enable them)
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: 'true'
+      # Don't load example DAGs (keeps UI clean)
+      AIRFLOW__CORE__LOAD_EXAMPLES: 'false'
+      # Allow viewing configuration in UI
+      AIRFLOW__WEBSERVER__EXPOSE_CONFIG: 'true'
+      # Internal flags to initialize database and create admin user
+      _AIRFLOW_DB_MIGRATE: 'true'
+      _AIRFLOW_WWW_USER_CREATE: 'true'
+      _AIRFLOW_WWW_USER_USERNAME: airflow      # Admin username
+      _AIRFLOW_WWW_USER_PASSWORD: airflow      # Admin password
+    volumes:
+      # Mount local folders so Airflow can access your DAGs and scripts
+      - ./airflow/dags:/opt/airflow/dags       # Your pipeline definitions (DAGs)
+      - ./airflow/logs:/opt/airflow/logs       # Task execution logs
+      - ./airflow/plugins:/opt/airflow/plugins # Custom plugins (if any)
+      - ./elt_script:/opt/airflow/elt_script   # ELT Python scripts
+      - ./custom_postgres:/opt/airflow/dbt     # dbt project files
+    ports:
+      - "8080:8080"                            # Access UI at http://localhost:8080
+    networks:
+      - elt_network                            # Connect to network
+    command: >
+      bash -c "
+        airflow db migrate &&
+        airflow users create --username airflow --password airflow --firstname Admin --lastname User --role Admin --email admin@example.com || true &&
+        airflow webserver
+      "
+    healthcheck:
+      # Check if webserver is responding
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/health"]
+      interval: 30s                            # Check every 30 seconds
+      timeout: 10s                             # Wait 10 seconds for response
+      retries: 5                               # Retry 5 times
+
+  # ============================================================================
+  # AIRFLOW SCHEDULER (Brain of Airflow)
+  # Monitors DAGs, triggers scheduled tasks, and manages task execution
+  # This is the core component that makes your pipelines run automatically
+  # ============================================================================
+  airflow_scheduler:
+    image: apache/airflow:2.10.3-python3.11  # Same image as webserver
+    container_name: airflow_scheduler        # Name the container
+    depends_on:
+      airflow_webserver:
+        condition: service_healthy           # Wait for webserver to be ready
+    environment:
+      # Same environment as webserver (both need to talk to same DB)
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@airflow_postgres/airflow
+      AIRFLOW__CORE__FERNET_KEY: ''
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: 'true'
+      AIRFLOW__CORE__LOAD_EXAMPLES: 'false'
+    volumes:
+      # Same volumes as webserver - needs access to DAGs and scripts
+      - ./airflow/dags:/opt/airflow/dags       # Read DAG definitions
+      - ./airflow/logs:/opt/airflow/logs       # Write execution logs
+      - ./airflow/plugins:/opt/airflow/plugins # Load plugins
+      - ./elt_script:/opt/airflow/elt_script   # Execute ELT scripts
+      - ./custom_postgres:/opt/airflow/dbt     # Run dbt commands
+    networks:
+      - elt_network                            # Connect to network
+    command: scheduler                         # Run as scheduler (not webserver)
+
+  # ============================================================================
+  # AIRBYTE (Optional - Currently Disabled)
+  # Data integration platform for connecting to external APIs and databases
+  # Examples: Pull data from Stripe, Google Sheets, Salesforce, MongoDB, etc.
+  # 
+  # RESOURCE REQUIREMENTS: 4-6 GB RAM, multiple containers
+  # TO ENABLE: Uncomment the section below
+  # UI Access: http://localhost:8000
+  # ============================================================================
+  # airbyte_server:
+  #   image: airbyte/server:latest
+  #   container_name: airbyte_server
+  #   ports:
+  #     - "8000:8000"                         # Airbyte UI port
+  #   networks:
+  #     - elt_network
+  #   environment:
+  #     DATABASE_USER: airbyte
+  #     DATABASE_PASSWORD: airbyte
+  #     DATABASE_DB: airbyte
+
+# ============================================================================
+# NETWORK CONFIGURATION
+# Creates a custom bridge network so all containers can communicate using
+# service names (e.g., source_postgres, destination_postgres)
+# ============================================================================
 networks:
   elt_network:
-    driver: bridge
+    driver: bridge                            # Bridge network for container communication

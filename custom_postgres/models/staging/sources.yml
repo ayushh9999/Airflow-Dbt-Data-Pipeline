@@ -1,0 +1,74 @@
+version: 2
+
+sources:
+  - name: public
+    description: Raw tables from the source database
+    database: destination_db
+    schema: public
+    tables:
+      - name: films
+        description: Movie catalog with ratings and pricing
+        columns:
+          - name: film_id
+            description: Primary key for films
+            tests:
+              - unique
+              - not_null
+          - name: title
+            description: Film title
+            tests:
+              - not_null
+          - name: user_rating
+            description: User rating from 1 to 5
+            tests:
+              - not_null
+              
+      - name: users
+        description: User profile information
+        columns:
+          - name: id
+            description: Primary key for users
+            tests:
+              - unique
+              - not_null
+          - name: email
+            description: User email address
+            tests:
+              - not_null
+              
+      - name: film_category
+        description: Film genre classifications
+        columns:
+          - name: category_id
+            description: Primary key
+            tests:
+              - unique
+              - not_null
+          - name: film_id
+            description: Foreign key to films
+            tests:
+              - not_null
+              - relationships:
+                  to: source('public', 'films')
+                  field: film_id
+                  
+      - name: actors
+        description: Actor information
+        columns:
+          - name: actor_id
+            description: Primary key for actors
+            tests:
+              - unique
+              - not_null
+              
+      - name: film_actors
+        description: Many-to-many relationship between films and actors
+        columns:
+          - name: film_id
+            description: Foreign key to films
+            tests:
+              - not_null
+          - name: actor_id
+            description: Foreign key to actors
+            tests:
+              - not_null
